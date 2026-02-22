@@ -6,12 +6,20 @@ import {
   getUsers,
   resetUsers,
 } from "./lib/db/queries/users";
-import { createFeed, getFeedByURL, getFeeds } from "./lib/db/queries/feeds";
+import {
+  createFeed,
+  getFeedByURL,
+  getFeeds,
+  getNextFeedToFetch,
+  markFeedFetched,
+} from "./lib/db/queries/feeds";
 import {
   createFeedFollow,
+  deleteFeedFollow,
   getFeedFollowsForUser,
 } from "./lib/db/queries/feed_follows";
 import type { Feed, User } from "./lib/db/schema";
+import { createPost, getPostsForUser } from "./lib/db/queries/posts";
 
 type CommandHandler = (cmdName: string, ...args: string[]) => Promise<void>;
 type CommandsRegistry = Record<string, CommandHandler>;
@@ -99,8 +107,28 @@ async function handlerUsers(cmdName: string, ...args: string[]): Promise<void> {
 }
 
 async function handlerAgg(cmdName: string, ...args: string[]): Promise<void> {
-  const feed = await fetchFeed("https://www.wagslane.dev/index.xml");
-  console.dir(feed, { depth: null });
+  if (args.length < 1) {
+    throw new Error("usage: agg <time_between_reqs>");
+  }
+
+  const durationStr = args[0];
+  const timeBetweenRequests = parseDuration(durationStr);
+
+  console.log(`Collecting feeds every ${formatDuration(timeBetweenRequests)}`);
+
+  await scrapeFeeds().catch(handleError);
+
+  const interval = setInterval(() => {
+    scrapeFeeds().catch(handleError);
+  }, timeBetweenRequests);
+
+  await new Promise<void>((resolve) => {
+    process.on("SIGINT", () => {
+      console.log("Shutting down feed aggregator...");
+      clearInterval(interval);
+      resolve();
+    });
+  });
 }
 
 async function handlerAddFeed(
@@ -214,6 +242,139 @@ function middlewareLoggedIn(handler: UserCommandHandler): CommandHandler {
   };
 }
 
+async function handlerUnfollow(
+  cmdName: string,
+  user: User,
+  ...args: string[]
+): Promise<void> {
+  if (args.length < 1) {
+    throw new Error("usage: unfollow <url>");
+  }
+
+  const [url] = args;
+  const unfollowed = await deleteFeedFollow(user.id, url);
+
+  console.log(`User: ${unfollowed.userName}`);
+  console.log(`Unfollowed: ${unfollowed.feedName}`);
+}
+
+function handleError(err: unknown): void {
+  if (err instanceof Error) {
+    console.error(err.message);
+    return;
+  }
+  console.error("something went wrong");
+}
+
+function parseDuration(durationStr: string): number {
+  const regex = /^(\d+)(ms|s|m|h)$/;
+  const match = durationStr.match(regex);
+
+  if (!match) {
+    throw new Error("invalid duration. Use formats like 500ms, 1s, 5m, 1h");
+  }
+
+  const value = Number(match[1]);
+  const unit = match[2];
+
+  switch (unit) {
+    case "ms":
+      return value;
+    case "s":
+      return value * 1000;
+    case "m":
+      return value * 60 * 1000;
+    case "h":
+      return value * 60 * 60 * 1000;
+    default:
+      throw new Error("invalid duration unit");
+  }
+}
+
+function formatDuration(ms: number): string {
+  const hours = Math.floor(ms / (60 * 60 * 1000));
+  const minutes = Math.floor((ms % (60 * 60 * 1000)) / (60 * 1000));
+  const seconds = Math.floor((ms % (60 * 1000)) / 1000);
+  const millis = ms % 1000;
+
+  if (hours > 0) return `${hours}h${minutes}m${seconds}s`;
+  if (minutes > 0) return `${minutes}m${seconds}s`;
+  if (seconds > 0) return `${seconds}s`;
+  return `${millis}ms`;
+}
+
+function parsePublishedAt(dateStr: string): Date | null {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) {
+    return null;
+  }
+  return d;
+}
+
+async function scrapeFeeds(): Promise<void> {
+  const nextFeed = await getNextFeedToFetch();
+
+  if (!nextFeed) {
+    console.log("No feeds found to fetch.");
+    return;
+  }
+
+  console.log(`Fetching feed: ${nextFeed.name}`);
+  console.log(`  URL: ${nextFeed.url}`);
+
+  await markFeedFetched(nextFeed.id);
+
+  const feed = await fetchFeed(nextFeed.url);
+
+  for (const item of feed.channel.item) {
+    const publishedAt = parsePublishedAt(item.pubDate);
+
+    const post = await createPost({
+      title: item.title,
+      url: item.link,
+      description: item.description,
+      publishedAt,
+      feedId: nextFeed.id,
+    });
+
+    // Optional: log only newly inserted posts
+    if (post) {
+      console.log(` - saved: ${item.title}`);
+    }
+  }
+}
+
+async function handlerBrowse(
+  cmdName: string,
+  user: User,
+  ...args: string[]
+): Promise<void> {
+  let limit = 2;
+
+  if (args.length > 0) {
+    const parsed = Number(args[0]);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new Error("limit must be a positive integer");
+    }
+    limit = parsed;
+  }
+
+  const posts = await getPostsForUser(user.id, limit);
+
+  for (const post of posts) {
+    console.log(`* ${post.title}`);
+    console.log(`  Feed: ${post.feedName}`);
+    console.log(`  URL: ${post.url}`);
+    if (post.publishedAt) {
+      console.log(`  Published: ${post.publishedAt.toISOString()}`);
+    }
+    if (post.description) {
+      console.log(`  Description: ${post.description}`);
+    }
+    console.log("");
+  }
+}
+
 async function main(): Promise<void> {
   const registry: CommandsRegistry = {};
   registerCommand(registry, "login", handlerLogin);
@@ -225,6 +386,9 @@ async function main(): Promise<void> {
   registerCommand(registry, "addfeed", middlewareLoggedIn(handlerAddFeed));
   registerCommand(registry, "follow", middlewareLoggedIn(handlerFollow));
   registerCommand(registry, "following", middlewareLoggedIn(handlerFollowing));
+  registerCommand(registry, "unfollow", middlewareLoggedIn(handlerUnfollow));
+  registerCommand(registry, "browse", middlewareLoggedIn(handlerBrowse));
+
   const args = process.argv.slice(2);
 
   if (args.length < 1) {

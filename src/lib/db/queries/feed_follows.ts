@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "..";
 import { feedFollows, feeds, users } from "../schema";
 
@@ -41,4 +41,25 @@ export async function getFeedFollowsForUser(userId: string) {
     .innerJoin(users, eq(feedFollows.userId, users.id))
     .innerJoin(feeds, eq(feedFollows.feedId, feeds.id))
     .where(eq(feedFollows.userId, userId));
+}
+
+export async function deleteFeedFollow(userId: string, feedURL: string) {
+  const [follow] = await db
+    .select({
+      id: feedFollows.id,
+      userName: users.name,
+      feedName: feeds.name,
+    })
+    .from(feedFollows)
+    .innerJoin(users, eq(feedFollows.userId, users.id))
+    .innerJoin(feeds, eq(feedFollows.feedId, feeds.id))
+    .where(and(eq(feedFollows.userId, userId), eq(feeds.url, feedURL)));
+
+  if (!follow) {
+    throw new Error("feed follow not found");
+  }
+
+  await db.delete(feedFollows).where(eq(feedFollows.id, follow.id));
+
+  return follow;
 }
