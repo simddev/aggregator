@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "..";
 import { users } from "../schema";
 
@@ -14,4 +14,8 @@ export async function getUserByName(name: string) {
 
 export async function resetUsers() {
   await db.delete(users);
+}
+
+export async function getUsers() {
+  return await db.select().from(users).orderBy(asc(users.createdAt));
 }

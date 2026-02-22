@@ -1,6 +1,11 @@
-import { setUser } from "./config";
-import { createUser, getUserByName, resetUsers } from "./lib/db/queries/users";
-// If ESM/NodeNext import issues, try "./config.js" and "./lib/db/queries/users.js"
+import { readConfig, setUser } from "./config";
+import {
+  createUser,
+  getUserByName,
+  getUsers,
+  resetUsers,
+} from "./lib/db/queries/users";
+import { fetchFeed } from "./rss";
 
 type CommandHandler = (cmdName: string, ...args: string[]) => Promise<void>;
 type CommandsRegistry = Record<string, CommandHandler>;
@@ -69,13 +74,31 @@ async function handlerReset(cmdName: string, ...args: string[]): Promise<void> {
   console.log("Users table reset.");
 }
 
+async function handlerUsers(cmdName: string, ...args: string[]): Promise<void> {
+  const cfg = readConfig();
+  const allUsers = await getUsers();
+
+  for (const user of allUsers) {
+    if (user.name === cfg.currentUserName) {
+      console.log(`* ${user.name} (current)`);
+    } else {
+      console.log(`* ${user.name}`);
+    }
+  }
+}
+
+async function handlerAgg(cmdName: string, ...args: string[]): Promise<void> {
+  const feed = await fetchFeed("https://www.wagslane.dev/index.xml");
+  console.dir(feed, { depth: null });
+}
+
 async function main(): Promise<void> {
   const registry: CommandsRegistry = {};
-
   registerCommand(registry, "login", handlerLogin);
   registerCommand(registry, "register", handlerRegister);
   registerCommand(registry, "reset", handlerReset);
-
+  registerCommand(registry, "users", handlerUsers);
+  registerCommand(registry, "agg", handlerAgg);
   const args = process.argv.slice(2);
 
   if (args.length < 1) {
