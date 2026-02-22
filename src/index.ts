@@ -1,48 +1,81 @@
 import { setUser } from "./config";
-// If your setup uses NodeNext/ESM, use this instead:
-// import { setUser } from "./config.js";
+import { createUser, getUserByName, resetUsers } from "./lib/db/queries/users";
+// If ESM/NodeNext import issues, try "./config.js" and "./lib/db/queries/users.js"
 
-type CommandHandler = (cmdName: string, ...args: string[]) => void;
+type CommandHandler = (cmdName: string, ...args: string[]) => Promise<void>;
 type CommandsRegistry = Record<string, CommandHandler>;
 
-function handlerLogin(cmdName: string, ...args: string[]): void {
+async function handlerLogin(cmdName: string, ...args: string[]): Promise<void> {
   if (args.length === 0) {
     throw new Error("username is required");
   }
 
   const username = args[0];
+
+  const user = await getUserByName(username);
+  if (!user) {
+    throw new Error(`user "${username}" does not exist`);
+  }
+
   setUser(username);
   console.log(`User has been set to ${username}`);
+}
+
+async function handlerRegister(
+  cmdName: string,
+  ...args: string[]
+): Promise<void> {
+  if (args.length === 0) {
+    throw new Error("username is required");
+  }
+
+  const username = args[0];
+
+  const existing = await getUserByName(username);
+  if (existing) {
+    throw new Error(`user "${username}" already exists`);
+  }
+
+  const user = await createUser(username);
+  setUser(username);
+
+  console.log(`User "${username}" was created.`);
+  console.log(user);
 }
 
 function registerCommand(
   registry: CommandsRegistry,
   cmdName: string,
-  handler: CommandHandler
+  handler: CommandHandler,
 ): void {
   registry[cmdName] = handler;
 }
 
-function runCommand(
+async function runCommand(
   registry: CommandsRegistry,
   cmdName: string,
   ...args: string[]
-): void {
+): Promise<void> {
   const handler = registry[cmdName];
   if (!handler) {
     throw new Error(`unknown command: ${cmdName}`);
   }
 
-  handler(cmdName, ...args);
+  await handler(cmdName, ...args);
 }
 
-function main(): void {
+async function handlerReset(cmdName: string, ...args: string[]): Promise<void> {
+  await resetUsers();
+  console.log("Users table reset.");
+}
+
+async function main(): Promise<void> {
   const registry: CommandsRegistry = {};
 
   registerCommand(registry, "login", handlerLogin);
+  registerCommand(registry, "register", handlerRegister);
+  registerCommand(registry, "reset", handlerReset);
 
-  // process.argv usually looks like:
-  // [node, script, ...actualArgs]
   const args = process.argv.slice(2);
 
   if (args.length < 1) {
@@ -54,7 +87,7 @@ function main(): void {
   const cmdArgs = args.slice(1);
 
   try {
-    runCommand(registry, cmdName, ...cmdArgs);
+    await runCommand(registry, cmdName, ...cmdArgs);
   } catch (err) {
     if (err instanceof Error) {
       console.error(err.message);
@@ -63,6 +96,8 @@ function main(): void {
     }
     process.exit(1);
   }
+
+  process.exit(0);
 }
 
 main();
