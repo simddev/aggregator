@@ -15,6 +15,13 @@
       "when": 1771764654503,
       "tag": "0001_pale_lord_hawal",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1771767252319,
+      "tag": "0002_green_wasp",
+      "breakpoints": true
     }
   ]
 }

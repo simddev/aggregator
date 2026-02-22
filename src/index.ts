@@ -1,12 +1,16 @@
 import { readConfig, setUser } from "./config";
-import { createFeed, getFeeds } from "./lib/db/queries/feeds";
+import { fetchFeed } from "./rss";
 import {
   createUser,
   getUserByName,
   getUsers,
   resetUsers,
 } from "./lib/db/queries/users";
-import { fetchFeed } from "./rss";
+import { createFeed, getFeedByURL, getFeeds } from "./lib/db/queries/feeds";
+import {
+  createFeedFollow,
+  getFeedFollowsForUser,
+} from "./lib/db/queries/feed_follows";
 import type { Feed, User } from "./lib/db/schema";
 
 type CommandHandler = (cmdName: string, ...args: string[]) => Promise<void>;
@@ -103,19 +107,45 @@ async function handlerAddFeed(
   }
 
   const [name, url] = args;
-
-  const cfg = readConfig();
-  if (!cfg.currentUserName) {
-    throw new Error("no current user set");
-  }
-
-  const currentUser = await getUserByName(cfg.currentUserName);
-  if (!currentUser) {
-    throw new Error(`current user "${cfg.currentUserName}" does not exist`);
-  }
+  const currentUser = await getCurrentUser();
 
   const feed = await createFeed(name, url, currentUser.id);
   printFeed(feed, currentUser);
+
+  const follow = await createFeedFollow(currentUser.id, feed.id);
+  printFeedFollow(follow);
+}
+
+async function handlerFollow(
+  cmdName: string,
+  ...args: string[]
+): Promise<void> {
+  if (args.length < 1) {
+    throw new Error("usage: follow <url>");
+  }
+
+  const [url] = args;
+  const currentUser = await getCurrentUser();
+
+  const feed = await getFeedByURL(url);
+  if (!feed) {
+    throw new Error(`feed not found: ${url}`);
+  }
+
+  const follow = await createFeedFollow(currentUser.id, feed.id);
+  printFeedFollow(follow);
+}
+
+async function handlerFollowing(
+  cmdName: string,
+  ...args: string[]
+): Promise<void> {
+  const currentUser = await getCurrentUser();
+  const follows = await getFeedFollowsForUser(currentUser.id);
+
+  for (const follow of follows) {
+    console.log(`* ${follow.feedName}`);
+  }
 }
 
 function printFeed(feed: Feed, user: User): void {
@@ -139,6 +169,29 @@ async function handlerFeeds(cmdName: string, ...args: string[]): Promise<void> {
   }
 }
 
+async function getCurrentUser(): Promise<User> {
+  const cfg = readConfig();
+
+  if (!cfg.currentUserName) {
+    throw new Error("no current user set");
+  }
+
+  const user = await getUserByName(cfg.currentUserName);
+  if (!user) {
+    throw new Error(`current user "${cfg.currentUserName}" does not exist`);
+  }
+
+  return user;
+}
+
+function printFeedFollow(feedFollow: {
+  userName: string;
+  feedName: string;
+}): void {
+  console.log(`User: ${feedFollow.userName}`);
+  console.log(`Feed: ${feedFollow.feedName}`);
+}
+
 async function main(): Promise<void> {
   const registry: CommandsRegistry = {};
   registerCommand(registry, "login", handlerLogin);
@@ -148,6 +201,9 @@ async function main(): Promise<void> {
   registerCommand(registry, "agg", handlerAgg);
   registerCommand(registry, "addfeed", handlerAddFeed);
   registerCommand(registry, "feeds", handlerFeeds);
+  registerCommand(registry, "follow", handlerFollow);
+  registerCommand(registry, "following", handlerFollowing);
+
   const args = process.argv.slice(2);
 
   if (args.length < 1) {

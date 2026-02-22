@@ -15,6 +15,11 @@ export async function createFeed(name: string, url: string, userId: string) {
   return result;
 }
 
+export async function getFeedByURL(url: string) {
+  const [result] = await db.select().from(feeds).where(eq(feeds.url, url));
+  return result ?? null;
+}
+
 export async function getFeeds() {
   return await db
     .select()
