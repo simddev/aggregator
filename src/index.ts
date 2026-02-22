@@ -1,5 +1,5 @@
 import { readConfig, setUser } from "./config";
-import { createFeed } from "./lib/db/queries/feeds";
+import { createFeed, getFeeds } from "./lib/db/queries/feeds";
 import {
   createUser,
   getUserByName,
@@ -129,6 +129,16 @@ function printFeed(feed: Feed, user: User): void {
   console.log(`  userName: ${user.name}`);
 }
 
+async function handlerFeeds(cmdName: string, ...args: string[]): Promise<void> {
+  const rows = await getFeeds();
+
+  for (const row of rows) {
+    console.log(`* ${row.feeds.name}`);
+    console.log(`  URL: ${row.feeds.url}`);
+    console.log(`  User: ${row.users.name}`);
+  }
+}
+
 async function main(): Promise<void> {
   const registry: CommandsRegistry = {};
   registerCommand(registry, "login", handlerLogin);
@@ -137,6 +147,7 @@ async function main(): Promise<void> {
   registerCommand(registry, "users", handlerUsers);
   registerCommand(registry, "agg", handlerAgg);
   registerCommand(registry, "addfeed", handlerAddFeed);
+  registerCommand(registry, "feeds", handlerFeeds);
   const args = process.argv.slice(2);
 
   if (args.length < 1) {
