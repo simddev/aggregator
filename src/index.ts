@@ -1,4 +1,5 @@
 import { readConfig, setUser } from "./config";
+import { createFeed } from "./lib/db/queries/feeds";
 import {
   createUser,
   getUserByName,
@@ -6,6 +7,7 @@ import {
   resetUsers,
 } from "./lib/db/queries/users";
 import { fetchFeed } from "./rss";
+import type { Feed, User } from "./lib/db/schema";
 
 type CommandHandler = (cmdName: string, ...args: string[]) => Promise<void>;
 type CommandsRegistry = Record<string, CommandHandler>;
@@ -92,6 +94,41 @@ async function handlerAgg(cmdName: string, ...args: string[]): Promise<void> {
   console.dir(feed, { depth: null });
 }
 
+async function handlerAddFeed(
+  cmdName: string,
+  ...args: string[]
+): Promise<void> {
+  if (args.length < 2) {
+    throw new Error("usage: addfeed <name> <url>");
+  }
+
+  const [name, url] = args;
+
+  const cfg = readConfig();
+  if (!cfg.currentUserName) {
+    throw new Error("no current user set");
+  }
+
+  const currentUser = await getUserByName(cfg.currentUserName);
+  if (!currentUser) {
+    throw new Error(`current user "${cfg.currentUserName}" does not exist`);
+  }
+
+  const feed = await createFeed(name, url, currentUser.id);
+  printFeed(feed, currentUser);
+}
+
+function printFeed(feed: Feed, user: User): void {
+  console.log("Feed:");
+  console.log(`  id: ${feed.id}`);
+  console.log(`  createdAt: ${feed.createdAt}`);
+  console.log(`  updatedAt: ${feed.updatedAt}`);
+  console.log(`  name: ${feed.name}`);
+  console.log(`  url: ${feed.url}`);
+  console.log(`  userId: ${feed.userId}`);
+  console.log(`  userName: ${user.name}`);
+}
+
 async function main(): Promise<void> {
   const registry: CommandsRegistry = {};
   registerCommand(registry, "login", handlerLogin);
@@ -99,6 +136,7 @@ async function main(): Promise<void> {
   registerCommand(registry, "reset", handlerReset);
   registerCommand(registry, "users", handlerUsers);
   registerCommand(registry, "agg", handlerAgg);
+  registerCommand(registry, "addfeed", handlerAddFeed);
   const args = process.argv.slice(2);
 
   if (args.length < 1) {
